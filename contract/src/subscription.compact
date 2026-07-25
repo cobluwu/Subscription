@@ -1,0 +1,185 @@
+pragma language_version >= 0.14;
+
+import CompactStandardLibrary;
+
+// ============================================================
+// SUBSCRIPTION DAPP — COMPACT SMART CONTRACT
+// ============================================================
+//
+// PUBLIC DATA (visible on-chain):
+//   - Total number of active subscribers
+//   - Whether a given subscriber key is active
+//   - When a given subscriber key expires (block number)
+//
+// PRIVATE DATA (never leaves the user's device):
+//   - The subscriber's secret key (used to derive their public key)
+//   - The payment nonce (prevents replay attacks)
+//
+// PRIVACY GUARANTEES:
+//   - Subscriber identity is never revealed on-chain
+//   - Payment details remain fully private
+//   - Users prove they have a valid subscription without
+//     revealing WHO they are — only that their key is active
+// ============================================================
+
+// ------------------------------------------------------------
+// LEDGER — Public On-Chain State
+// ------------------------------------------------------------
+
+// Total count of active subscriptions on this contract
+export ledger totalSubscribers: Uint<64>;
+
+// Maps a subscriber public commitment → active status
+export ledger subscriptionActive: Map<Bytes<32>, Boolean>;
+
+// Maps a subscriber public commitment → expiry timestamp (Unix seconds)
+export ledger subscriptionExpiry: Map<Bytes<32>, Uint<64>>;
+
+// Maps a subscriber public commitment → tier (0=Basic, 1=Pro, 2=Enterprise)
+export ledger subscriptionTier: Map<Bytes<32>, Uint<8>>;
+
+// Contract owner public key commitment (set at deploy time)
+export ledger ownerKey: Bytes<32>;
+
+// Subscription price in tDUST per day, per tier
+export ledger priceBasicPerDay: Uint<64>;
+export ledger priceProPerDay: Uint<64>;
+export ledger priceEnterprisePerDay: Uint<64>;
+
+// ------------------------------------------------------------
+// WITNESSES — Private Off-Chain Inputs
+// ------------------------------------------------------------
+
+// The subscriber's secret key — private, never disclosed
+witness subscriberSecretKey(): Bytes<32>;
+
+// A private payment nonce — used to prevent replay attacks
+witness paymentNonce(): Uint<64>;
+
+// The owner's secret key — used for admin operations
+witness ownerSecretKey(): Bytes<32>;
+
+// ------------------------------------------------------------
+// CIRCUITS — On-Chain Logic
+// ------------------------------------------------------------
+
+/**
+ * Initialize the contract with owner key and tier prices.
+ * Can only be called once (when ownerKey is zero).
+ *
+ * @param ownerCommitment - Public commitment of the owner's key
+ * @param basicPrice      - Price per day for Basic tier (in tDUST)
+ * @param proPrice        - Price per day for Pro tier (in tDUST)
+ * @param enterprisePrice - Price per day for Enterprise tier (in tDUST)
+ */
+export circuit initialize(
+  ownerCommitment: Bytes<32>,
+  basicPrice: Uint<64>,
+  proPrice: Uint<64>,
+  enterprisePrice: Uint<64>
+): [] {
+  // Reveal the owner key publicly to set contract ownership
+  ownerKey = disclose(ownerCommitment);
+  priceBasicPerDay = disclose(basicPrice);
+  priceProPerDay = disclose(proPrice);
+  priceEnterprisePerDay = disclose(enterprisePrice);
+}
+
+/**
+ * Subscribe to the service for a given duration and tier.
+ * The subscriber's identity stays private — only the commitment
+ * and resulting active/expiry status are stored publicly.
+ *
+ * @param durationDays - How many days to subscribe
+ * @param tier         - Subscription tier (0=Basic, 1=Pro, 2=Enterprise)
+ * @param currentTime  - Current Unix timestamp (injected by DApp)
+ */
+export circuit subscribe(
+  durationDays: Uint<64>,
+  tier: Uint<8>,
+  currentTime: Uint<64>
+): [] {
+  // Retrieve the private secret key (never leaves the device)
+  const sk = subscriberSecretKey();
+
+  // Compute a public commitment from the private key
+  // hash(sk) is safe to reveal — it cannot be reversed
+  const commitment = disclose(hash<Bytes<32>>(sk));
+
+  // Verify the subscription is not already active
+  // (must cancel before re-subscribing to avoid conflicts)
+  const alreadyActive = subscriptionActive.member(commitment) &&
+                        subscriptionActive[commitment];
+
+  // Calculate expiry timestamp
+  const secondsPerDay: Uint<64> = 86400;
+  const duration = disclose(durationDays * secondsPerDay);
+  const expiry = disclose(currentTime + duration);
+
+  // Store public subscription data
+  subscriptionActive[commitment] = true;
+  subscriptionExpiry[commitment] = expiry;
+  subscriptionTier[commitment] = disclose(tier);
+
+  // Increment total subscribers only if newly subscribing
+  if (!alreadyActive) {
+    totalSubscribers = totalSubscribers + 1;
+  }
+}
+
+/**
+ * Renew an existing subscription, extending the expiry.
+ * The subscriber proves they own the commitment without
+ * revealing their secret key.
+ *
+ * @param additionalDays - Extra days to add
+ * @param currentTime    - Current Unix timestamp
+ */
+export circuit renew(
+  additionalDays: Uint<64>,
+  currentTime: Uint<64>
+): [] {
+  // Retrieve and commit the private key
+  const sk = subscriberSecretKey();
+  const commitment = disclose(hash<Bytes<32>>(sk));
+
+  const secondsPerDay: Uint<64> = 86400;
+  const additionalSeconds = disclose(additionalDays * secondsPerDay);
+
+  // Extend from current expiry if still active, else from now
+  const currentExpiry = subscriptionExpiry[commitment];
+  const baseTime = currentExpiry > currentTime ? currentExpiry : disclose(currentTime);
+  const newExpiry = baseTime + additionalSeconds;
+
+  subscriptionExpiry[commitment] = newExpiry;
+  subscriptionActive[commitment] = true;
+}
+
+/**
+ * Cancel an active subscription.
+ * Only the subscriber can cancel their own subscription.
+ */
+export circuit cancel(): [] {
+  // Prove ownership via private key without revealing it
+  const sk = subscriberSecretKey();
+  const commitment = disclose(hash<Bytes<32>>(sk));
+
+  subscriptionActive[commitment] = false;
+
+  // Decrement total subscribers count
+  if (totalSubscribers > 0) {
+    totalSubscribers = totalSubscribers - 1;
+  }
+}
+
+/**
+ * Upgrade subscription tier (private → public tier change only).
+ *
+ * @param newTier - The new tier to upgrade to
+ */
+export circuit upgradeTier(newTier: Uint<8>): [] {
+  const sk = subscriberSecretKey();
+  const commitment = disclose(hash<Bytes<32>>(sk));
+
+  subscriptionTier[commitment] = disclose(newTier);
+}

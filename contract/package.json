@@ -1,0 +1,24 @@
+{
+  "name": "@subscription-dapp/contract",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Subscription DApp Compact smart contract",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "compact": "compact compile --output-dir src/managed src/subscription.compact",
+    "build": "tsc --build",
+    "build:full": "npm run compact && npm run build",
+    "test": "node --experimental-vm-modules node_modules/.bin/jest"
+  },
+  "dependencies": {
+    "@midnight-ntwrk/compact-runtime": "0.16.0",
+    "@midnight-ntwrk/midnight-js-types": "4.1.1"
+  },
+  "devDependencies": {
+    "@types/jest": "^29.5.13",
+    "jest": "^29.7.0",
+    "ts-jest": "^29.2.5",
+    "typescript": "^5.6.3"
+  }
+}

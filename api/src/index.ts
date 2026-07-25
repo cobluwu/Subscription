@@ -1,0 +1,258 @@
+/**
+ * @subscription-dapp/api
+ *
+ * Shared API layer for the Subscription DApp.
+ * Provides contract interaction utilities used by both the CLI and UI.
+ */
+
+import { deployContract, findDeployedContract } from '@midnight-ntwrk/midnight-js-contracts';
+import { NetworkId } from '@midnight-ntwrk/midnight-js-network-id';
+import pino from 'pino';
+
+// ─── Logger ───────────────────────────────────────────────────────────────────
+
+export const logger = pino({
+  level: process.env.LOG_LEVEL ?? 'info',
+});
+
+// ─── Constants ────────────────────────────────────────────────────────────────
+
+/**
+ * Replace this placeholder after deploying the Compact contract.
+ * Run: NODE_OPTIONS="--max-old-space-size=12288" npm run deploy -- --network preprod
+ */
+export const CONTRACT_ADDRESS = '<YOUR_DEPLOYED_CONTRACT_ADDRESS>';
+
+export const PROOF_SERVER_URL =
+  process.env.PROOF_SERVER_URL ?? 'http://localhost:6300';
+
+export const INDEXER_URL =
+  process.env.INDEXER_URL ?? 'https://indexer.testnet-02.midnight.network/api/v1/graphql';
+
+export const INDEXER_WS_URL =
+  process.env.INDEXER_WS_URL ?? 'wss://indexer.testnet-02.midnight.network/api/v1/graphql';
+
+export const NODE_URL =
+  process.env.NODE_URL ?? 'https://rpc.testnet-02.midnight.network';
+
+// ─── Subscription Tiers ───────────────────────────────────────────────────────
+
+export enum SubscriptionTier {
+  Basic = 0,
+  Pro = 1,
+  Enterprise = 2,
+}
+
+export const TIER_NAMES: Record<SubscriptionTier, string> = {
+  [SubscriptionTier.Basic]: 'Basic',
+  [SubscriptionTier.Pro]: 'Pro',
+  [SubscriptionTier.Enterprise]: 'Enterprise',
+};
+
+export const TIER_PRICES_PER_DAY: Record<SubscriptionTier, bigint> = {
+  [SubscriptionTier.Basic]: 100n,      // 100 tDUST/day
+  [SubscriptionTier.Pro]: 250n,        // 250 tDUST/day
+  [SubscriptionTier.Enterprise]: 500n, // 500 tDUST/day
+};
+
+// ─── Private State ────────────────────────────────────────────────────────────
+
+export interface SubscriptionPrivateState {
+  /** The subscriber's secret key — never leaves the device */
+  readonly subscriberSecretKey: Uint8Array;
+  /** A private nonce for payment proof */
+  readonly paymentNonce: bigint;
+}
+
+/** Creates a fresh private state with a random secret key */
+export function createSubscriptionPrivateState(
+  secretKey?: Uint8Array
+): SubscriptionPrivateState {
+  const sk = secretKey ?? crypto.getRandomValues(new Uint8Array(32));
+  return {
+    subscriberSecretKey: sk,
+    paymentNonce: BigInt(Date.now()),
+  };
+}
+
+// ─── Public Subscription Info (read from ledger) ──────────────────────────────
+
+export interface SubscriptionInfo {
+  isActive: boolean;
+  expiryTimestamp: bigint;
+  tier: SubscriptionTier;
+  tierName: string;
+  daysRemaining: number;
+}
+
+// ─── Witnesses (private data injected into circuits) ─────────────────────────
+
+export function buildSubscriptionWitnesses(
+  privateState: SubscriptionPrivateState
+) {
+  return {
+    subscriberSecretKey: () => privateState.subscriberSecretKey,
+    paymentNonce: () => privateState.paymentNonce,
+    ownerSecretKey: () => new Uint8Array(32), // unused unless owner
+  };
+}
+
+// ─── Provider Configuration ───────────────────────────────────────────────────
+
+export interface SubscriptionProviderConfig {
+  proofServerUrl: string;
+  indexerUrl: string;
+  indexerWsUrl: string;
+  nodeUrl: string;
+  networkId: NetworkId;
+}
+
+/**
+ * Builds the providers object required by deployContract / findDeployedContract.
+ *
+ * NOTE: In a browser context with Midnight Lace wallet, the wallet adapter
+ * provides proof generation. This factory is primarily for CLI / server use.
+ */
+export async function buildProviders(
+  config: SubscriptionProviderConfig,
+  privateState: SubscriptionPrivateState
+) {
+  // Import indexer provider from the midnight-js packages
+  const { indexerPublicDataProvider } = await import(
+    '@midnight-ntwrk/midnight-js-indexer-public-data-provider'
+  );
+
+  const publicDataProvider = indexerPublicDataProvider(
+    config.indexerUrl,
+    config.indexerWsUrl
+  );
+
+  // In-memory private state provider
+  const privateStateProvider = {
+    get: async (_id: string) => privateState,
+    set: async (_id: string, _state: SubscriptionPrivateState) => {},
+  };
+
+  return {
+    publicDataProvider,
+    privateStateProvider,
+    // proofProvider and walletProvider are injected by the caller
+    // (either from the Lace wallet adapter or a local proof server)
+  };
+}
+
+// ─── Subscription API ─────────────────────────────────────────────────────────
+
+export class SubscriptionAPI {
+  private readonly log = logger;
+
+  constructor(
+    private readonly providers: any,
+    private readonly witnesses: ReturnType<typeof buildSubscriptionWitnesses>
+  ) {}
+
+  /**
+   * Deploy a fresh Subscription contract.
+   */
+  async deploy(
+    ownerCommitment: Uint8Array,
+    basicPrice = 100n,
+    proPrice = 250n,
+    enterprisePrice = 500n
+  ): Promise<any> {
+    this.log.info('Deploying Subscription contract...');
+
+    // The contract artifact is generated by `compact compile` and available as
+    // the @subscription-dapp/contract workspace package after `npm run build --workspace=contract`
+    //
+    // For type safety, we use `any` here since the managed artifact types are generated.
+    // After `compact compile` runs, replace this import path with the actual managed artifact.
+    let contractArtifact: any;
+    try {
+      contractArtifact = await import('@subscription-dapp/contract');
+    } catch {
+      throw new Error(
+        'Contract artifact not found. Run `npm run compact` first to compile the Compact contract.'
+      );
+    }
+
+    const deployed = await deployContract(this.providers, {
+      contract: contractArtifact.default ?? contractArtifact,
+      privateStateId: 'subscription-private-state',
+      initialPrivateState: {
+        subscriberSecretKey: this.witnesses.subscriberSecretKey(),
+        paymentNonce: this.witnesses.paymentNonce(),
+      },
+    } as any);
+
+    this.log.info(
+      { address: (deployed as any).deployTxData?.public?.contractAddress },
+      'Contract deployed'
+    );
+
+    return deployed;
+  }
+
+  /**
+   * Connect to an existing deployed contract.
+   */
+  async connect(contractAddress: string): Promise<any> {
+    this.log.info({ contractAddress }, 'Connecting to Subscription contract...');
+
+    let contractArtifact: any;
+    try {
+      contractArtifact = await import('@subscription-dapp/contract');
+    } catch {
+      throw new Error(
+        'Contract artifact not found. Run `npm run compact` first to compile the Compact contract.'
+      );
+    }
+
+    const found = await findDeployedContract(this.providers, {
+      contract: contractArtifact.default ?? contractArtifact,
+      contractAddress,
+      privateStateId: 'subscription-private-state',
+    } as any);
+
+    this.log.info('Connected to contract');
+    return found;
+  }
+
+  /** Subscribe to the service */
+  async subscribe(
+    contract: any,
+    durationDays: number,
+    tier: SubscriptionTier = SubscriptionTier.Basic
+  ): Promise<void> {
+    this.log.info({ durationDays, tier: TIER_NAMES[tier] }, 'Subscribing...');
+    const currentTime = BigInt(Math.floor(Date.now() / 1000));
+    await contract.callTx.subscribe(BigInt(durationDays), tier, currentTime);
+    this.log.info('Subscription activated');
+  }
+
+  /** Renew an existing subscription */
+  async renew(contract: any, additionalDays: number): Promise<void> {
+    this.log.info({ additionalDays }, 'Renewing subscription...');
+    const currentTime = BigInt(Math.floor(Date.now() / 1000));
+    await contract.callTx.renew(BigInt(additionalDays), currentTime);
+    this.log.info('Subscription renewed');
+  }
+
+  /** Cancel an active subscription */
+  async cancel(contract: any): Promise<void> {
+    this.log.info('Cancelling subscription...');
+    await contract.callTx.cancel();
+    this.log.info('Subscription cancelled');
+  }
+
+  /** Upgrade subscription tier */
+  async upgradeTier(contract: any, newTier: SubscriptionTier): Promise<void> {
+    this.log.info({ newTier: TIER_NAMES[newTier] }, 'Upgrading tier...');
+    await contract.callTx.upgradeTier(newTier);
+    this.log.info('Tier upgraded');
+  }
+}
+
+// ─── Re-exports ───────────────────────────────────────────────────────────────
+
+export { deployContract, findDeployedContract, NetworkId };

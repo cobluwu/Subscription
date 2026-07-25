@@ -1,0 +1,50 @@
+{
+  "name": "subscription-dapp",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Privacy-preserving Subscription DApp on Midnight Network",
+  "workspaces": [
+    "contract",
+    "api",
+    "subscription-cli",
+    "subscription-ui"
+  ],
+  "engines": {
+    "node": ">= 22.0.0"
+  },
+  "scripts": {
+    "compact": "npm run compact --workspace=contract",
+    "build": "npm run build --workspace=api && npm run build --workspace=subscription-cli && npm run build --workspace=subscription-ui",
+    "build:api": "npm run build --workspace=api",
+    "build:cli": "npm run build --workspace=subscription-cli",
+    "build:ui": "npm run build --workspace=subscription-ui",
+    "dev": "npm run dev --workspace=subscription-ui",
+    "deploy": "npm run deploy --workspace=subscription-cli",
+    "test": "npm run test --workspace=contract",
+    "lint": "eslint . --ext .ts,.tsx",
+    "format": "prettier --write ."
+  },
+  "dependencies": {
+    "@midnight-ntwrk/compact-runtime": "0.16.0",
+    "@midnight-ntwrk/midnight-js": "4.1.1",
+    "@midnight-ntwrk/midnight-js-contracts": "4.1.1",
+    "@midnight-ntwrk/midnight-js-types": "4.1.1",
+    "@midnight-ntwrk/midnight-js-network-id": "4.1.1",
+    "@midnight-ntwrk/midnight-js-indexer-public-data-provider": "4.1.1",
+    "@midnight-ntwrk/midnight-js-fetch-zk-config-provider": "4.1.1",
+    "rxjs": "^7.8.2",
+    "pino": "^10.3.1",
+    "pino-pretty": "^11.2.2",
+    "effect": "^3.20.0",
+    "axios": "^1.7.7",
+    "dotenv": "^16.4.5"
+  },
+  "devDependencies": {
+    "@types/node": "^22.7.5",
+    "typescript": "^5.6.3",
+    "eslint": "^9.12.0",
+    "@typescript-eslint/eslint-plugin": "^8.8.1",
+    "@typescript-eslint/parser": "^8.8.1",
+    "prettier": "^3.3.3"
+  }
+}

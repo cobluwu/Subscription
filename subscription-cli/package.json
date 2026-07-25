@@ -1,0 +1,37 @@
+{
+  "name": "@subscription-dapp/cli",
+  "version": "1.0.0",
+  "private": true,
+  "description": "CLI for the Subscription DApp on Midnight Network",
+  "main": "dist/index.js",
+  "bin": {
+    "subscription-cli": "dist/index.js"
+  },
+  "scripts": {
+    "build": "tsc --build",
+    "build:watch": "tsc --build --watch",
+    "start": "node dist/index.js",
+    "deploy": "node dist/index.js deploy",
+    "subscribe": "node dist/index.js subscribe",
+    "renew": "node dist/index.js renew",
+    "cancel": "node dist/index.js cancel",
+    "status": "node dist/index.js status",
+    "clean": "rimraf dist"
+  },
+  "dependencies": {
+    "@subscription-dapp/api": "*",
+    "@subscription-dapp/contract": "*",
+    "@midnight-ntwrk/midnight-js-contracts": "4.1.1",
+    "@midnight-ntwrk/midnight-js-types": "4.1.1",
+    "@midnight-ntwrk/midnight-js-network-id": "4.1.1",
+    "commander": "^12.1.0",
+    "pino": "^10.3.1",
+    "pino-pretty": "^11.2.2",
+    "dotenv": "^16.4.5"
+  },
+  "devDependencies": {
+    "@types/node": "^22.7.5",
+    "typescript": "^5.6.3",
+    "rimraf": "^6.0.1"
+  }
+}
