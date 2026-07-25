@@ -36,27 +36,25 @@ export function WalletProvider({ children }: { children: ReactNode }) {
 
     try {
       // Attempt to connect to Midnight Lace wallet extension
-      // The Lace wallet injects itself at window.midnight
-      const midnight = (window as any).midnight;
+      const wallet = (window as any).midnight?.mnLace;
 
-      if (!midnight) {
+      if (!wallet) {
         throw new Error(
           'Midnight Lace Wallet not detected. Please install the Lace wallet browser extension and enable the Midnight network.'
         );
       }
 
       // Request wallet connection
-      const api = await midnight.enable();
-      const addresses = await api.getUsedAddresses();
-      const address = addresses[0] ?? null;
+      const api = await wallet.enable();
+      const walletState = await api.state();
+      const address = walletState?.address ?? null;
 
       // Get balance
       let balance = 0n;
       try {
-        const balanceResult = await api.getBalance();
-        balance = BigInt(balanceResult?.tDUST ?? 0);
+        balance = BigInt(walletState?.balances?.tDUST ?? 0);
       } catch {
-        // Balance may not be available on all wallet versions
+        // Fallback for different wallet API structures
       }
 
       setWallet({
